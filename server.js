@@ -30,6 +30,56 @@ const kinds = new Map([
 ]);
 const mime = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.gif':'image/gif', '.woff':'font/woff', '.woff2':'font/woff2', '.ico':'image/x-icon', '.pdf':'application/pdf', '.mp4':'video/mp4' };
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const imageSizes = new Map();
+async function imageDimensions(src) {
+  if (!imageSizes.has(src)) imageSizes.set(src, (async () => {
+    try {
+      const target = path.resolve(root, '.' + decodeURIComponent(src));
+      if (!target.startsWith(root + path.sep)) return null;
+      const handle = await fs.open(target, 'r');
+      const buffer = Buffer.alloc(65536);
+      let bytes;
+      try { ({ bytesRead: bytes } = await handle.read(buffer, 0, buffer.length, 0)); }
+      finally { await handle.close(); }
+      if (buffer.toString('ascii', 1, 4) === 'PNG') return [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
+      if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+        const format = buffer.toString('ascii', 12, 16);
+        if (format === 'VP8 ') return [buffer.readUInt16LE(26) & 0x3fff, buffer.readUInt16LE(28) & 0x3fff];
+        if (format === 'VP8L') return [1 + (((buffer[22] & 0x3f) << 8) | buffer[21]), 1 + (((buffer[24] & 0x0f) << 10) | (buffer[23] << 2) | (buffer[22] >> 6))];
+        if (format === 'VP8X') return [1 + buffer.readUIntLE(24, 3), 1 + buffer.readUIntLE(27, 3)];
+      }
+      if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+        for (let i = 2; i + 9 < bytes;) {
+          if (buffer[i++] !== 0xff) break;
+          while (buffer[i] === 0xff) i++;
+          const marker = buffer[i++];
+          if (marker === 0xd9 || marker === 0xda) break;
+          const length = buffer.readUInt16BE(i);
+          if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+            return [buffer.readUInt16BE(i + 5), buffer.readUInt16BE(i + 3)];
+          if (length < 2) break;
+          i += length;
+        }
+      }
+    } catch { /* Missing or unrecognized image: leave the original markup alone. */ }
+    return null;
+  })());
+  return imageSizes.get(src);
+}
+async function optimizeHome(html) {
+  const tags = await Promise.all([...html.matchAll(/<img\b[^>]*>/gi)].map(async ([tag], index) => {
+    const src = tag.match(/\bsrc="([^"]+)"/i)?.[1];
+    const size = src?.startsWith('/') ? await imageDimensions(src) : null;
+    if (size) {
+      tag = tag.replace(/\s(?:width|height)="[^"]*"/gi, '');
+      tag = tag.replace(/>$/, ` width="${size[0]}" height="${size[1]}">`);
+    }
+    if (index === 1) return tag.replace(/>$/, ' fetchpriority="high">');
+    return index > 1 ? tag.replace(/>$/, ' loading="lazy">') : tag;
+  }));
+  let index = 0;
+  return html.replace(/<img\b[^>]*>/gi, () => tags[index++]);
+}
 function send(res, status, body, type='text/plain; charset=utf-8', headers={}) {
   res.writeHead(status, { 'content-type':type, 'x-content-type-options':'nosniff', ...headers });
   res.end(body);
@@ -91,10 +141,18 @@ async function serveFile(req,res,pathname) {
   const type=mime[path.extname(target).toLowerCase()]||'application/octet-stream';
   if(type.startsWith('text/html')) {
     let html=await fs.readFile(target,'utf8');
+    const relative=path.relative(root,target).split(path.sep).join('/');
+    const canonicalPath=relative.endsWith('index.html') ? relative.slice(0,-10) : relative;
+    html=html.replace(/(<link rel="canonical"\s+href=")[^"]*/i,
+      (_,prefix)=>prefix+'https://filfilworld.com/'+canonicalPath.split('/').map(encodeURIComponent).join('/'));
+    html=html.replace(/(name="viewport"\s+content="[^"]*?),?\s*maximum-scale=1/i,'$1');
+    if (target===path.join(root,'index.html')) html=await optimizeHome(html);
     html=html.replace(/<\/body>/i,'<script src="/mirror-app.js" defer></script></body>');
     return send(res,200,html,type,{'cache-control':'no-cache'});
   }
-  res.writeHead(200,{'content-type':type,'content-length':stat.size,'x-content-type-options':'nosniff'});
+  const cacheControl=/\.(?:png|jpe?g|webp|gif|svg|ico|woff2?)$/i.test(target)
+    ? 'public, max-age=604800' : 'public, max-age=86400';
+  res.writeHead(200,{'content-type':type,'content-length':stat.size,'cache-control':cacheControl,'x-content-type-options':'nosniff'});
   if(req.method==='HEAD') return res.end();
   createReadStream(target).pipe(res);
 }

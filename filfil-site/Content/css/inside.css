@@ -6,8 +6,8 @@
 .breadcrumb { text-align: right; margin: 0 auto }
     .breadcrumb li { display: inline-block; position: relative; padding: 0 6px 0 10px }
         .breadcrumb li::after { position: absolute; content: '/'; color: #f7ad92; top: 50%; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); left: -2px; font-weight: bold; font-size: 12px }
-        .breadcrumb li a, .breadcrumb li span { font-size: 12px; color: #919191; position: relative; font-weight: bold; color: #f7ad92; font-family: Domaine-Sans,IRANSans }
-            .breadcrumb li a:hover, .breadcrumb li a.cur, .breadcrumb li span:hover, .breadcrumb li span.cur { color: #000; font-weight: bold; font-family: Domaine-Sans,IRANSans }
+        .breadcrumb li a, .breadcrumb li span { font-size: 12px; color: #919191; position: relative; font-weight: bold; color: #f7ad92; font-family: IRANSans, Domaine-Sans }
+            .breadcrumb li a:hover, .breadcrumb li a.cur, .breadcrumb li span:hover, .breadcrumb li span.cur { color: #000; font-weight: bold; font-family: IRANSans, Domaine-Sans }
         .breadcrumb li:last-child { padding-right: 10px; margin: 0 }
             .breadcrumb li:last-child::after { content: none }
 .inh1 { font-size: 20px; color: #000; font-weight: bold; text-transform: uppercase; display: -webkit-box; display: -ms-flexbox; display: flex; -webkit-box-align: center; -ms-flex-align: center; align-items: center; -webkit-box-pack: start; -ms-flex-pack: start; justify-content: flex-start; width: 100% }
