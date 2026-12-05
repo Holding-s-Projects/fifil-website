@@ -25,7 +25,7 @@ Useful controls:
 FILFIL_URL=https://filfilworld.com/ FILFIL_OUTPUT=filfil-site FILFIL_MAX_PAGES=10000 FILFIL_TIMEOUT_MS=20000 pnpm mirror
 ```
 
-The language links point to `en.filfilworld.com`, `ar.filfilworld.com`, and `de.filfilworld.com`; these are separate hosts. Capture each with its own `FILFIL_URL` and `FILFIL_OUTPUT` if you also control those sites. The default run captures only `filfilworld.com`.
+English, Arabic, and German are served under `/en/`, `/ar/`, and `/de/` on the same host; the old language subdomains have no DNS records. The owner authorized publication of machine-generated translations, but the copy is not professionally proofread. Corrections can be made in `i18n/draft-translations.json` (review worksheet: `i18n/review.csv`), then regenerated with `python3 scripts/generate_i18n_drafts.py --site-dir filfil-site --dictionary i18n/draft-translations.json --locale all`. The generator fails if any visible source string lacks a translation. The Node server handles localized search and forms; static previews do not.
 
 ## Preview and container
 

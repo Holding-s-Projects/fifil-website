@@ -122,11 +122,20 @@ async function searchIndex() {
   return results;
 }
 const indexedPages=await searchIndex();
-function searchPage(query) {
+const indexedRoutes=new Set(indexedPages.map(page=>page.url));
+const searchLabels={
+  fa:{ title:'جستجو', home:'خانه', results:'نتیجه', brand:'فیلفیل', dir:'rtl' },
+  en:{ title:'Search', home:'Home', results:'results', brand:'Filfil', dir:'ltr' },
+  ar:{ title:'بحث', home:'الرئيسية', results:'نتيجة', brand:'فيلفيل', dir:'rtl' },
+  de:{ title:'Suche', home:'Startseite', results:'Ergebnisse', brand:'Filfil', dir:'ltr' }
+};
+function searchPage(query, locale='fa') {
   const q=query.trim().slice(0,100), terms=q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const found=terms.length ? indexedPages.filter(p=>terms.every(t=>(p.title+' '+p.body).toLocaleLowerCase().includes(t))).slice(0,100) : [];
+  const inLocale=p=>locale==='fa' ? !/^\/(?:en|ar|de)\//.test(p.url) : p.url.startsWith(`/${locale}/`);
+  const found=terms.length ? indexedPages.filter(p=>inLocale(p)&&terms.every(t=>(p.title+' '+p.body).toLocaleLowerCase().includes(t))).slice(0,100) : [];
   const items=found.map(p=>`<li><a href="${encodeURI(p.url)}">${escapeHtml(p.title)}</a></li>`).join('');
-  return `<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>جستجو | فیلفیل</title><style>body{font:1.1rem sans-serif;max-width:800px;margin:3rem auto;padding:1rem}input{padding:.6rem;width:70%}button{padding:.6rem}li{margin:.7rem 0}</style><a href="/">خانه</a><h1>جستجو</h1><form action="/search/" method="get"><input name="q" value="${escapeHtml(q)}"><button>جستجو</button></form><p>${found.length} نتیجه</p><ul>${items}</ul></html>`;
+  const text=searchLabels[locale], prefix=locale==='fa'?'':`/${locale}`;
+  return `<!doctype html><html lang="${locale}" dir="${text.dir}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${text.title} | ${text.brand}</title><style>body{font:1.1rem sans-serif;max-width:800px;margin:3rem auto;padding:1rem}input{padding:.6rem;width:70%}button{padding:.6rem}li{margin:.7rem 0}</style><a href="${prefix}/">${text.home}</a><h1>${text.title}</h1><form action="${prefix}/search/" method="get"><input name="q" value="${escapeHtml(q)}" aria-label="${text.title}"><button>${text.title}</button></form><p>${found.length} ${text.results}</p><ul>${items}</ul></html>`;
 }
 async function serveFile(req,res,pathname) {
   let name;
@@ -136,16 +145,27 @@ async function serveFile(req,res,pathname) {
   if(!target.startsWith(root+path.sep)) return send(res,403,'Forbidden');
   let stat;
   try { stat=await fs.stat(target); } catch { return send(res,404,'Not found'); }
-  if(stat.isDirectory()) return send(res,301,'',{location:pathname+'/'});
+  if(stat.isDirectory()) return send(res,301,'','text/plain; charset=utf-8',{location:pathname+'/'});
   if(!stat.isFile()) return send(res,404,'Not found');
   const type=mime[path.extname(target).toLowerCase()]||'application/octet-stream';
   if(type.startsWith('text/html')) {
     let html=await fs.readFile(target,'utf8');
     const relative=path.relative(root,target).split(path.sep).join('/');
     const canonicalPath=relative.endsWith('index.html') ? relative.slice(0,-10) : relative;
-    html=html.replace(/(<link rel="canonical"\s+href=")[^"]*/i,
-      (_,prefix)=>prefix+'https://filfilworld.com/'+canonicalPath.split('/').map(encodeURIComponent).join('/'));
+    const canonical='https://filfilworld.com/'+canonicalPath.split('/').map(encodeURIComponent).join('/');
+    html=html.replace(/(<link rel="canonical"\s+href=")[^"]*/i,(_,prefix)=>prefix+canonical);
     html=html.replace(/(name="viewport"\s+content="[^"]*?),?\s*maximum-scale=1/i,'$1');
+    if (!/^(?:en|ar|de)\//.test(relative)) {
+      const available=['en','ar','de'].filter(locale=>indexedRoutes.has(`/${locale}/${relative}`));
+      if (available.length) {
+        const alternate=[`<link rel="alternate" hreflang="fa" href="${canonical}">`,
+          ...available.map(locale=>`<link rel="alternate" hreflang="${locale}" href="https://filfilworld.com/${locale}/${canonicalPath.split('/').map(encodeURIComponent).join('/')}">`)];
+        html=html.replace(/<\/head>/i,alternate.join('\n')+'\n</head>');
+      }
+      html=html.replace(/(href=)(["'])https:\/\/(en|ar|de)\.filfilworld\.com\/\2/gi,
+        (match,prefix,quote,locale)=>indexedRoutes.has(`/${locale}/${relative}`)
+          ? `${prefix}${quote}/${locale}/${relative.split('/').map(encodeURIComponent).join('/')}${quote}` : match);
+    }
     if (target===path.join(root,'index.html')) html=await optimizeHome(html);
     html=html.replace(/<\/body>/i,'<script src="/mirror-app.js" defer></script></body>');
     return send(res,200,html,type,{'cache-control':'no-cache'});
@@ -162,7 +182,9 @@ const server=http.createServer(async (req,res)=>{
     const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);
     const pathname=url.pathname;
     if(req.method==='GET' && pathname==='/mirror-app.js') return send(res,200,clientJs,'text/javascript; charset=utf-8');
-    if(req.method==='GET' && pathname==='/search/') return send(res,200,searchPage(url.searchParams.get('q')||''),'text/html; charset=utf-8');
+    const searchLocale=pathname.match(/^\/(en|ar|de)\/search\/$/)?.[1];
+    if(req.method==='GET' && (pathname==='/search/' || searchLocale))
+      return send(res,200,searchPage(url.searchParams.get('q')||'',searchLocale||'fa'),'text/html; charset=utf-8');
     if(req.method==='GET' && pathname==='/health') return send(res,200,'ok');
     if(req.method==='GET' && pathname==='/api/submissions') {
       const token=process.env.FILFIL_ADMIN_TOKEN;
@@ -185,7 +207,11 @@ const server=http.createServer(async (req,res)=>{
       if(!sameOrigin(req)) return clientError(res,403,'Invalid origin');
       if(!rateLimit(req)) return clientError(res,429,'Please wait before submitting again');
       const form=await readForm(req,url);
-      if(pathname==='/Search/Index') return send(res,303,'',{location:'/search/?q='+encodeURIComponent(String(form.get('search')||''))});
+      if(pathname==='/Search/Index') {
+        let prefix='';
+        try { prefix=req.headers.referer?.match(/^https?:\/\/[^/]+\/(en|ar|de)(?:\/|$)/)?.[1]||''; } catch { /* Persian default. */ }
+        return send(res,303,'','text/plain; charset=utf-8',{location:`/${prefix ? prefix+'/' : ''}search/?q=`+encodeURIComponent(String(form.get('search')||''))});
+      }
       if(String(form.get('website')||'')) return send(res,200,JSON.stringify({ok:true}),'application/json; charset=utf-8');
       if(pathname==='/products/product-rate') {
         const product=String(form.get('id')||'').slice(0,100), rating=Number(form.get('rate'));

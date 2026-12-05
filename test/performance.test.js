@@ -1,7 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm, stat, readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +35,93 @@ after(async () => {
     await new Promise(resolve => server.once('exit', resolve));
   }
   if (dataDir) await rm(dataDir, { recursive: true, force: true });
+});
+
+test('Persian pages link to the matching local language pages when drafts exist', async () => {
+  const html=await (await fetch(`${origin}/about-us/`)).text();
+  for(const locale of ['en','ar','de']) {
+    assert.ok(html.includes(`href="/${locale}/about-us/index.html"`));
+    assert.ok(!html.includes(`https://${locale}.filfilworld.com/`));
+    assert.ok(html.includes(`hreflang="${locale}" href="https://filfilworld.com/${locale}/about-us/"`));
+  }
+});
+
+test('localized pages and search results resolve within each language', async () => {
+  const terms={en:'Products',ar:'المنتجات',de:'Produkte'};
+  for(const [locale,term] of Object.entries(terms)) {
+    const page=await fetch(`${origin}/${locale}/`);
+    assert.equal(page.status,200);
+    const html=await page.text();
+    assert.match(html,new RegExp(`<html lang="${locale}"`));
+    for(const target of ['en','ar','de']) assert.ok(html.includes(`href="/${target}/index.html"`));
+    const results=await (await fetch(`${origin}/${locale}/search/?q=${encodeURIComponent(term)}`)).text();
+    assert.match(results,new RegExp(`href="/${locale}/`));
+    assert.doesNotMatch(results,/href="\/products\/index\.html"/);
+  }
+});
+
+test('localized contact forms show a translated confirmation', async () => {
+  const script=await readFile('server-client.js','utf8');
+  const confirmations={en:'Your message was received.',ar:'تم استلام رسالتك.',de:'Ihre Nachricht wurde empfangen.'};
+  const required={en:'Please complete the required fields.',ar:'يرجى إكمال الحقول المطلوبة.',de:'Bitte füllen Sie die Pflichtfelder aus.'};
+  for(const [locale,expected] of Object.entries(confirmations)) {
+    let submit,status;
+    const form={action:`${origin}/Contact/SendComment`,addEventListener(type,fn){if(type==='submit') submit=fn;},append(node){if(node.tagName==='P') status=node;},reset(){}};
+    const context={window:{addEventListener(type,callback){if(type==='DOMContentLoaded')callback();}},
+      document:{querySelectorAll(selector){return selector==='form[action]'?[form]:[];},querySelector(){return null;},createElement(tag){return {tagName:tag.toUpperCase(),style:{},setAttribute(){}};}},
+      location:{pathname:`/${locale}/contact-us/`}, URL,
+      FormData:class{set(){}},
+      fetch:async()=>({ok:true,json:async()=>({message:'پیام شما ثبت شد.'})})};
+    runInNewContext(script,context);
+    await submit({preventDefault(){},stopImmediatePropagation(){}});
+    assert.equal(status.textContent,expected);
+    context.fetch=async()=>({ok:false,json:async()=>({error:'Please complete the required fields'})});
+    await submit({preventDefault(){},stopImmediatePropagation(){}});
+    assert.equal(status.textContent,required[locale]);
+  }
+});
+
+test('search form navigation stays in the current language', async () => {
+  const script=await readFile('server-client.js','utf8');
+  for(const locale of ['fa','en','ar','de']) {
+    let submit;
+    const form={action:`${origin}/Search/Index`, addEventListener(type,fn){ if(type==='submit') submit=fn; }};
+    const location={pathname:locale==='fa'?'/':`/${locale}/`,href:''};
+    const document={
+      querySelectorAll(selector){return selector==='form[action]'?[form]:[];},
+      querySelector(){return null;}
+    };
+    runInNewContext(script,{
+      window:{addEventListener(type,callback){if(type==='DOMContentLoaded')callback();}},
+      document,location,URL,FormData:class{get(){return 'avocado sauce';}}
+    });
+    submit({preventDefault(){},stopImmediatePropagation(){}});
+    assert.equal(location.href,`${locale==='fa'?'':`/${locale}`}/search/?q=avocado%20sauce`);
+  }
+});
+
+test('directory URLs redirect to their slash-terminated page', async () => {
+  const response = await fetch(`${origin}/about-us`, { redirect:'manual' });
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get('location'), '/about-us/');
+});
+
+test('localized search pages keep their language and route', async () => {
+  const labels = { en:'Search', ar:'بحث', de:'Suche' };
+  for (const [locale,label] of Object.entries(labels)) {
+    const response = await fetch(`${origin}/${locale}/search/?q=avocado`);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, new RegExp(`<html lang="${locale}"`));
+    assert.ok(html.includes(`<h1>${label}</h1>`));
+    assert.ok(html.includes(`action="/${locale}/search/"`));
+  }
+  const response = await fetch(`${origin}/Search/Index`, {
+    method:'POST', redirect:'manual', headers:{ 'content-type':'application/x-www-form-urlencoded', referer:`${origin}/en/` },
+    body:'search=avocado'
+  });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('location'), '/en/search/?q=avocado');
 });
 
 test('hero slides have no captured desktop coordinates before Swiper starts', async () => {
