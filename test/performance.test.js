@@ -36,6 +36,13 @@ after(async () => {
   if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 
+test('hero slides have no captured desktop coordinates before Swiper starts', async () => {
+  const html = await (await fetch(origin)).text();
+  const hero = html.split('<div class="slider-section">')[1]?.split('<div class="products-section"')[0] || '';
+  const styles = [...hero.matchAll(/<div class="swiper-slide[^"]*"\s*style="([^"]*)"/g)];
+  assert.equal(styles.length, 0, 'server HTML must not pin slide widths, offsets or opacity from the captured viewport');
+});
+
 test('homepage prioritizes the first slide and defers offscreen images', async () => {
   const html = await (await fetch(origin)).text();
   const images = [...html.matchAll(/<img\b[^>]*>/gi)].map(match => match[0]);
