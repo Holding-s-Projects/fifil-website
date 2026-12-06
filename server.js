@@ -166,6 +166,9 @@ async function serveFile(req,res,pathname) {
         (match,prefix,quote,locale)=>indexedRoutes.has(`/${locale}/${relative}`)
           ? `${prefix}${quote}/${locale}/${relative.split('/').map(encodeURIComponent).join('/')}${quote}` : match);
     }
+    if (/^(?:en|de)\//.test(relative)) {
+      html=html.replace(/<\/head>/i,'<link rel="stylesheet" href="/Content/css/ltr-layout.css">\n</head>');
+    }
     if (target===path.join(root,'index.html')) html=await optimizeHome(html);
     html=html.replace(/<\/body>/i,'<script src="/mirror-app.js" defer></script></body>');
     return send(res,200,html,type,{'cache-control':'no-cache'});

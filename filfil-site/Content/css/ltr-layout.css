@@ -1,0 +1,25 @@
+/* English and German need LTR controls without the Persian header's fixed widths. */
+@media (min-width: 1200px) {
+  header .header-box { flex-wrap: nowrap; gap: 16px; }
+  header .header-box .header-box__l { width: auto; min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; }
+  header .header-box .header-box__l_logo { width: 90px; margin-right: 0; flex: 0 0 90px; }
+  header .header-box .header-box__l .header-box__l_menu { margin-left: 12px; min-width: 0; }
+  header .header-box .header-box__l .header-box__l_menu > ul { flex-wrap: nowrap; gap: 12px; }
+  header .header-box .header-box__l .header-box__l_menu > ul > li { margin-right: 0; flex-shrink: 0; }
+  header .header-box .header-box__l .header-box__l_menu > ul > li > a { font-size: 14px; }
+  header .header-box .header-box__r { width: auto; flex: 0 0 230px; flex-wrap: nowrap; gap: 8px; }
+  header .header-box .header-box__r form { width: auto; min-width: 0; flex: 1 1 auto; }
+  header .header-box .header-box__r .header-box__r_langlist > li { margin-left: 0; flex-shrink: 0; }
+}
+
+@media (max-width: 1199px) {
+  .hamburger-menu { opacity: 1; visibility: visible; }
+  header .header-box { padding-right: 40px; flex-wrap: nowrap; gap: 8px; }
+  header .header-box .header-box__l { width: auto; flex: 0 0 auto; flex-wrap: nowrap; }
+  header .header-box .header-box__l_logo { width: clamp(54px, 8vw, 105px); margin-right: 0; }
+  header .header-box .header-box__l .header-box__l_menu { display: none; }
+  header .header-box .header-box__r { width: auto; min-width: 0; flex: 1 1 auto; flex-wrap: nowrap; gap: 8px; justify-content: flex-end; }
+  header .header-box .header-box__r form { width: auto; min-width: 0; flex: 0 1 200px; }
+  header .header-box .header-box__r .header-box__r_langlist { margin-right: 0; flex: 0 0 auto; }
+  header .header-box .header-box__r .header-box__r_langlist > li { margin-left: 0; }
+}
