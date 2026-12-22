@@ -67,3 +67,18 @@ docker run --rm -p 8080:8080 -v filfil-data:/app/data -e FILFIL_ADMIN_TOKEN='cho
 ```
 
 The server injects `server-client.js` into captured pages at response time; the archived HTML is unchanged. It removes the obsolete CAPTCHA and old anti-forgery token from submissions, then saves fresh entries. New product comments are private submissions for review; the old public comment area is a snapshot. Career and partner forms keep their existing fields, with a text city field replacing the obsolete dependent city dropdown. The old career dynamic-field endpoint returns an empty response. Configure your own email notifications, moderation view, and spam controls before inviting public submissions; the built-in rate limit is basic. Set up HTTPS at the public reverse proxy and retain the SQLite volume across container updates.
+
+## Production deployment (`torshx` brand host, 2026-12-22)
+
+Production home server: **`torshx:/opt/brands/filfil`**, serving `https://filfilworld.com`
+(`www.filfilworld.com → 301 https://filfilworld.com{uri}`) behind the shared `edge-caddy`
+reverse proxy (`torshx:/opt/edge` on `:80/:443`). On `torshx`, `compose.override.yml` decouples
+the stack from the legacy `competition-ghore_default` network, resets published host ports to
+empty (`ports: !reset []`), attaches to the private `edge` network, and sets
+`FILFIL_TRUST_PROXY=1`.
+
+```sh
+./sync.sh                                                         # rsync to torshx:/opt/brands/filfil/
+ssh torshx 'cd /opt/brands/filfil && docker compose up -d --build'
+```
+*(Initial migration cutover `B4b` uses a short write-freeze window so `filfil.sqlite` has only one live writer at a time; see `atpg-ops/.hermes/plans/2026-12-21_brand-sites-to-torshx-caddy.md`.)*
