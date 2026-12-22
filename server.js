@@ -7,7 +7,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 const root = path.resolve(process.env.FILFIL_SITE_DIR || 'filfil-site');
 const dataDir = path.resolve(process.env.FILFIL_DATA_DIR || 'data');
+const host = process.env.HOST || '0.0.0.0';
 const port = Number(process.env.PORT || 8080);
+const trustProxy = process.env.FILFIL_TRUST_PROXY === '1';
+const siteOrigin = 'https://filfilworld.com';
 const maxBody = 6 * 1024 * 1024;
 await fs.mkdir(dataDir, { recursive: true });
 const db = new DatabaseSync(path.join(dataDir, 'filfil.sqlite'));
@@ -93,7 +96,8 @@ async function readForm(req, url) {
   return request.formData();
 }
 function rateLimit(req) {
-  const ip=req.socket.remoteAddress||'unknown', now=Date.now();
+  const fwd=trustProxy ? String(req.headers['x-forwarded-for']||'').split(',')[0].trim() : '';
+  const ip=fwd||req.socket.remoteAddress||'unknown', now=Date.now();
   const recent=(attempts.get(ip)||[]).filter(t=>now-t<60000);
   if(recent.length>=8) return false;
   recent.push(now); attempts.set(ip,recent); return true;
@@ -103,18 +107,29 @@ function sameOrigin(req) {
   if(!origin) return true;
   try { return new URL(origin).host===req.headers.host; } catch { return false; }
 }
+function canonicalUrlFor(relative) {
+  const canonicalPath=relative.endsWith('index.html') ? relative.slice(0,-10) : relative;
+  return `${siteOrigin}/${canonicalPath.split('/').map(encodeURIComponent).join('/')}`;
+}
+function isIndexablePage(relative, html) {
+  if(/(?:^|\/)404(?:\/|\.html$)/i.test(relative)) return false;
+  if(!/<html\b/i.test(html) || !/<title\b/i.test(html)) return false;
+  if(/<meta\b[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex/i.test(html)) return false;
+  return true;
+}
 async function searchIndex() {
   const results=[];
   async function visit(folder) {
     for(const entry of await fs.readdir(folder,{withFileTypes:true})) {
-      if(entry.name==='node_modules') continue;
+      if(entry.name==='node_modules' || entry.name.startsWith('.')) continue;
       const name=path.join(folder,entry.name);
       if(entry.isDirectory()) await visit(name);
       else if(entry.name==='index.html') {
+        const relative=path.relative(root,name).split(path.sep).join('/');
         const html=await fs.readFile(name,'utf8');
         const title=(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||entry.name).replace(/<[^>]+>/g,'').trim();
         const body=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(0,30000);
-        results.push({ title, body, url:'/'+path.relative(root,name).split(path.sep).join('/') });
+        results.push({ title, body, url:'/'+relative, indexable:isIndexablePage(relative,html) });
       }
     }
   }
@@ -123,6 +138,12 @@ async function searchIndex() {
 }
 const indexedPages=await searchIndex();
 const indexedRoutes=new Set(indexedPages.map(page=>page.url));
+const robotsTxt=`User-agent: *\nAllow: /\n\nSitemap: ${siteOrigin}/sitemap.xml\n`;
+const sitemapUrls=indexedPages
+  .filter(page=>page.indexable)
+  .map(page=>canonicalUrlFor(page.url.slice(1)))
+  .sort();
+const sitemapXml=`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapUrls.map(loc=>`  <url><loc>${escapeHtml(loc)}</loc></url>`).join('\n')}\n</urlset>\n`;
 const searchLabels={
   fa:{ title:'جستجو', home:'خانه', results:'نتیجه', brand:'فیلفیل', dir:'rtl' },
   en:{ title:'Search', home:'Home', results:'results', brand:'Filfil', dir:'ltr' },
@@ -152,7 +173,7 @@ async function serveFile(req,res,pathname) {
     let html=await fs.readFile(target,'utf8');
     const relative=path.relative(root,target).split(path.sep).join('/');
     const canonicalPath=relative.endsWith('index.html') ? relative.slice(0,-10) : relative;
-    const canonical='https://filfilworld.com/'+canonicalPath.split('/').map(encodeURIComponent).join('/');
+    const canonical=canonicalUrlFor(relative);
     html=html.replace(/(<link rel="canonical"\s+href=")[^"]*/i,(_,prefix)=>prefix+canonical);
     html=html.replace(/(name="viewport"\s+content="[^"]*?),?\s*maximum-scale=1/i,'$1');
     if (!/^(?:en|ar|de)\//.test(relative)) {
@@ -188,7 +209,16 @@ const server=http.createServer(async (req,res)=>{
     const searchLocale=pathname.match(/^\/(en|ar|de)\/search\/$/)?.[1];
     if(req.method==='GET' && (pathname==='/search/' || searchLocale))
       return send(res,200,searchPage(url.searchParams.get('q')||'',searchLocale||'fa'),'text/html; charset=utf-8');
-    if(req.method==='GET' && pathname==='/health') return send(res,200,'ok');
+    if((req.method==='GET'||req.method==='HEAD') && pathname==='/health')
+      return send(res,200,req.method==='HEAD'?'':'ok','text/plain; charset=utf-8',{'content-length':2});
+    if((req.method==='GET'||req.method==='HEAD') && pathname==='/robots.txt')
+      return send(res,200,req.method==='HEAD'?'':robotsTxt,'text/plain; charset=utf-8',{'cache-control':'public, max-age=3600','content-length':Buffer.byteLength(robotsTxt)});
+    if((req.method==='GET'||req.method==='HEAD') && pathname==='/sitemap.xml')
+      return send(res,200,req.method==='HEAD'?'':sitemapXml,'application/xml; charset=utf-8',{'cache-control':'public, max-age=3600','content-length':Buffer.byteLength(sitemapXml)});
+    if((req.method==='GET'||req.method==='HEAD') && pathname.endsWith('/index.html')) {
+      const clean=pathname.slice(0,-10).replace(/^\/+/,'/');
+      return send(res,301,'','text/plain; charset=utf-8',{location:clean+url.search});
+    }
     if(req.method==='GET' && pathname==='/api/submissions') {
       const token=process.env.FILFIL_ADMIN_TOKEN;
       if(!token || req.headers.authorization!==`Bearer ${token}`) return clientError(res,401,'Unauthorized');
@@ -245,4 +275,4 @@ const server=http.createServer(async (req,res)=>{
     return clientError(res,error.message==='Request exceeds 6 MB'?413:500,error.message==='Request exceeds 6 MB'?error.message:'Server error');
   }
 });
-server.listen(port,'0.0.0.0',()=>console.log(`Filfil server: http://localhost:${port} (${indexedPages.length} indexed pages)`));
+server.listen(port,host,()=>console.log(`Filfil server: http://${host}:${port} (${indexedPages.length} indexed pages, ${sitemapUrls.length} sitemap URLs)`));

@@ -185,3 +185,30 @@ test('pages expose absolute canonical URLs and allow mobile zoom', async () => {
     assert.ok(viewport && !/maximum-scale|user-scalable=no/i.test(viewport));
   }
 });
+
+test('serves robots.txt, sitemap.xml and redirects index.html to clean directory URLs', async () => {
+  const robots = await fetch(`${origin}/robots.txt`);
+  assert.equal(robots.status, 200);
+  assert.equal(await robots.text(), 'User-agent: *\nAllow: /\n\nSitemap: https://filfilworld.com/sitemap.xml\n');
+
+  const sitemap = await fetch(`${origin}/sitemap.xml`);
+  assert.equal(sitemap.status, 200);
+  assert.match(sitemap.headers.get('content-type') || '', /application\/xml/);
+  const xml = await sitemap.text();
+  assert.match(xml, /<loc>https:\/\/filfilworld\.com\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/filfilworld\.com\/en\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/filfilworld\.com\/ar\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/filfilworld\.com\/de\/<\/loc>/);
+  assert.doesNotMatch(xml, /index\.html|--9cf12da165/);
+
+  for (const [from, to] of [
+    ['/index.html', '/'],
+    ['/index.html?q=1&b=2', '/?q=1&b=2'],
+    ['/en/index.html?x=1', '/en/?x=1'],
+    ['/about-us/index.html', '/about-us/'],
+  ]) {
+    const res = await fetch(`${origin}${from}`, { redirect: 'manual' });
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get('location'), to);
+  }
+});
